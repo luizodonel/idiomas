@@ -79,6 +79,17 @@ export class SpeechRecognitionService {
           subscriber.complete();
           return;
         }
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          const isInsecure = typeof window !== 'undefined' && !window.isSecureContext;
+          subscriber.error(
+            new Error(
+              isInsecure
+                ? 'O navegador bloqueia o microfone em conexoes HTTP. Acesse via HTTPS ou http://localhost:4200 para utilizar o reconhecimento de voz.'
+                : 'Permissao de microfone negada no navegador. Libere o acesso ao microfone no icone da barra de endereco e tente novamente.'
+            )
+          );
+          return;
+        }
         subscriber.error(new Error(`Erro no reconhecimento de voz: ${event.error}`));
       };
 
