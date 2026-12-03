@@ -1,0 +1,44 @@
+package com.europass.controller;
+
+import com.europass.dto.CurriculumDTOs.*;
+import com.europass.model.User;
+import com.europass.service.CurriculumService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api")
+@RequiredArgsConstructor
+public class CurriculumController {
+
+    private final CurriculumService curriculumService;
+
+    @GetMapping("/modules")
+    public ResponseEntity<List<ModuleResponse>> listModules(@AuthenticationPrincipal User user) {
+        return ResponseEntity.ok(curriculumService.listModulesWithProgress(user));
+    }
+
+    @PostMapping("/exercises/{exerciseId}/submit")
+    public ResponseEntity<ProgressLogResponse> submitExercise(
+            @AuthenticationPrincipal User user,
+            @PathVariable UUID exerciseId,
+            @Valid @RequestBody SubmitExerciseRequest request
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(curriculumService.submitExerciseAttempt(user, exerciseId, request));
+    }
+
+    @GetMapping("/dashboard/passport-ready")
+    public ResponseEntity<PassportReadyDashboardResponse> getPassportReadyDashboard(
+            @AuthenticationPrincipal User user
+    ) {
+        return ResponseEntity.ok(curriculumService.getPassportReadyDashboard(user));
+    }
+}
