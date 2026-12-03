@@ -38,9 +38,29 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/auth/**", "/actuator/health", "/actuator/info").permitAll()
+                        .requestMatchers(
+                                "/api/auth/**",
+                                "/actuator/health",
+                                "/actuator/info",
+                                "/",
+                                "/index.html",
+                                "/favicon.svg",
+                                "/login",
+                                "/aulas",
+                                "/exercicios",
+                                "/agenda",
+                                "/perfil",
+                                "/*.js",
+                                "/*.css",
+                                "/*.ico",
+                                "/*.svg",
+                                "/*.png",
+                                "/*.woff2",
+                                "/assets/**"
+                        ).permitAll()
                         .requestMatchers("/api/teacher/**").hasAnyRole("TEACHER", "ADMIN")
-                        .anyRequest().authenticated()
+                        .requestMatchers("/api/**").authenticated()
+                        .anyRequest().permitAll()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
