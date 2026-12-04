@@ -42,6 +42,14 @@ public class Exercise {
     @Column(name = "metadata_json", columnDefinition = "TEXT")
     private String metadataJson;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "target_student_id")
+    private User targetStudent;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "created_by_teacher_id")
+    private User createdByTeacher;
+
     @Column(name = "order_index", nullable = false)
     @Builder.Default
     private Integer orderIndex = 1;

@@ -5,7 +5,9 @@ import com.europass.model.enums.LanguageCode;
 import com.europass.model.enums.LearningTrack;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -29,7 +31,34 @@ public class CurriculumDTOs {
             String metadataJson,
             Integer orderIndex,
             BigDecimal bestScore,
-            boolean completed
+            boolean completed,
+            UUID targetStudentId,
+            String targetStudentName,
+            boolean personalized
+    ) {}
+
+    public record CreateSpeechExerciseRequest(
+            @NotNull(message = "Selecione o modulo da frase")
+            UUID moduleId,
+
+            @NotBlank(message = "Informe o titulo do exercicio")
+            @Size(min = 3, max = 180)
+            String title,
+
+            @NotBlank(message = "Informe a frase alvo para pronuncia")
+            @Size(min = 4, max = 1000)
+            String targetText,
+
+            String speechLang,
+            String context,
+            UUID targetStudentId
+    ) {}
+
+    public record StudentSummaryResponse(
+            UUID id,
+            String name,
+            String email,
+            String targetCountry
     ) {}
 
     public record ModuleResponse(

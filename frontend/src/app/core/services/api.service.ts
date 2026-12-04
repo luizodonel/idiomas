@@ -9,6 +9,7 @@ import {
   PassportReadyDashboard,
   PostLessonTask,
   PronunciationAssessmentResponse,
+  StudentSummary,
 } from '../models/europass.models';
 
 @Injectable({ providedIn: 'root' })
@@ -22,6 +23,25 @@ export class ApiService {
 
   getModules(): Observable<CourseModule[]> {
     return this.http.get<CourseModule[]>('/api/modules');
+  }
+
+  getTeacherStudents(): Observable<StudentSummary[]> {
+    return this.http.get<StudentSummary[]>('/api/teacher/students');
+  }
+
+  createTeacherSpeechExercise(payload: {
+    moduleId: string;
+    title: string;
+    targetText: string;
+    speechLang: string;
+    context?: string;
+    targetStudentId?: string | null;
+  }): Observable<unknown> {
+    return this.http.post('/api/teacher/exercises/speech', payload);
+  }
+
+  deleteTeacherExercise(exerciseId: string): Observable<void> {
+    return this.http.delete<void>(`/api/teacher/exercises/${exerciseId}`);
   }
 
   submitExercise(

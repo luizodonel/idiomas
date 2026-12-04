@@ -2,11 +2,17 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/services/api.service';
+import { AuthService } from '../../core/services/auth.service';
 import {
   SpeechRecognitionService,
   SupportedSpeechLang,
 } from '../../core/services/speech-recognition.service';
-import { CourseModule, ExerciseItem, FlashcardItem } from '../../core/models/europass.models';
+import {
+  CourseModule,
+  ExerciseItem,
+  FlashcardItem,
+  StudentSummary,
+} from '../../core/models/europass.models';
 import { SpeechExerciseComponent } from '../speech/speech-exercise.component';
 
 interface RoleplayBranch {
@@ -93,23 +99,230 @@ interface BureaucracyConfig {
 
       <!-- 1. PRONUNCIA (DUPLA CAMADA) -->
       @if (activeTab() === 'SPEECH') {
+        <!-- Painel do Professor: Cadastrar Nova Frase (Global ou Personalizada para Aluno Especifico) -->
+        @if (auth.isTeacher()) {
+          <div class="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span class="px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  Painel do Professor
+                </span>
+                <h2 class="text-sm font-semibold text-slate-900 mt-1.5">
+                  Cadastro de Frases de Pronuncia (Global ou Personalizada)
+                </h2>
+                <p class="text-xs text-slate-500">
+                  Adicione frases para todos os alunos ou direcione exclusivamente para um aluno em aula personalizada.
+                </p>
+              </div>
+              <button
+                type="button"
+                (click)="toggleNewPhraseForm()"
+                class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium transition-colors cursor-pointer shrink-0">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                </svg>
+                {{ showNewPhraseForm() ? 'Fechar Formulario' : 'Nova Frase' }}
+              </button>
+            </div>
+
+            @if (teacherNotice()) {
+              <div
+                class="p-3 rounded-lg border text-xs font-medium flex items-center justify-between"
+                [class.bg-emerald-50]="teacherNotice()?.type === 'ok'"
+                [class.text-emerald-800]="teacherNotice()?.type === 'ok'"
+                [class.border-emerald-200]="teacherNotice()?.type === 'ok'"
+                [class.bg-amber-50]="teacherNotice()?.type === 'warn'"
+                [class.text-amber-800]="teacherNotice()?.type === 'warn'"
+                [class.border-amber-200]="teacherNotice()?.type === 'warn'">
+                <span>{{ teacherNotice()?.text }}</span>
+                <button type="button" (click)="teacherNotice.set(null)" class="font-semibold cursor-pointer">Fechar</button>
+              </div>
+            }
+
+            @if (showNewPhraseForm()) {
+              <form (ngSubmit)="saveNewSpeechPhrase()" class="pt-4 border-t border-slate-200 space-y-4">
+                <div class="grid sm:grid-cols-2 gap-4">
+                  <!-- Escopo: Todos os alunos vs Aluno especifico -->
+                  <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1.5">Destinatario da frase</label>
+                    <div class="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        (click)="newPhrase.scope = 'ALL'; newPhrase.targetStudentId = ''"
+                        class="py-2 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer"
+                        [class.bg-emerald-700]="newPhrase.scope === 'ALL'"
+                        [class.text-white]="newPhrase.scope === 'ALL'"
+                        [class.border-emerald-700]="newPhrase.scope === 'ALL'"
+                        [class.bg-white]="newPhrase.scope !== 'ALL'"
+                        [class.text-slate-700]="newPhrase.scope !== 'ALL'"
+                        [class.border-slate-200]="newPhrase.scope !== 'ALL'">
+                        Todos os alunos
+                      </button>
+                      <button
+                        type="button"
+                        (click)="newPhrase.scope = 'STUDENT'"
+                        class="py-2 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer"
+                        [class.bg-emerald-700]="newPhrase.scope === 'STUDENT'"
+                        [class.text-white]="newPhrase.scope === 'STUDENT'"
+                        [class.border-emerald-700]="newPhrase.scope === 'STUDENT'"
+                        [class.bg-white]="newPhrase.scope !== 'STUDENT'"
+                        [class.text-slate-700]="newPhrase.scope !== 'STUDENT'"
+                        [class.border-slate-200]="newPhrase.scope !== 'STUDENT'">
+                        Aluno especifico
+                      </button>
+                    </div>
+                  </div>
+
+                  @if (newPhrase.scope === 'STUDENT') {
+                    <div>
+                      <label class="block text-xs font-medium text-slate-700 mb-1.5">Selecionar aluno *</label>
+                      <select
+                        [(ngModel)]="newPhrase.targetStudentId"
+                        name="npStudent"
+                        required
+                        class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700">
+                        <option value="">Selecione um aluno...</option>
+                        @for (st of teacherStudents(); track st.id) {
+                          <option [value]="st.id">
+                            {{ st.name }} ({{ st.email }} • {{ st.targetCountry }})
+                          </option>
+                        }
+                      </select>
+                    </div>
+                  } @else {
+                    <div>
+                      <label class="block text-xs font-medium text-slate-700 mb-1.5">Idioma da pronuncia</label>
+                      <select
+                        [(ngModel)]="newPhrase.speechLang"
+                        name="npLangGlobal"
+                        class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700">
+                        <option value="en-GB">Ingles Britanico (en-GB)</option>
+                        <option value="en-US">Ingles Americano (en-US)</option>
+                        <option value="pt-PT">Portugues Europeu (pt-PT)</option>
+                      </select>
+                    </div>
+                  }
+                </div>
+
+                <div class="grid sm:grid-cols-3 gap-4">
+                  <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">Modulo / Trilha *</label>
+                    <select
+                      [(ngModel)]="newPhrase.moduleId"
+                      name="npMod"
+                      required
+                      class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700">
+                      @for (m of modules(); track m.id) {
+                        <option [value]="m.id">{{ m.title }} ({{ m.language }})</option>
+                      }
+                    </select>
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">Titulo do exercicio *</label>
+                    <input
+                      type="text"
+                      [(ngModel)]="newPhrase.title"
+                      name="npTitle"
+                      required
+                      placeholder="Ex: Perguntas na entrevista em Dublin"
+                      class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700" />
+                  </div>
+
+                  @if (newPhrase.scope === 'STUDENT') {
+                    <div>
+                      <label class="block text-xs font-medium text-slate-700 mb-1">Idioma da pronuncia</label>
+                      <select
+                        [(ngModel)]="newPhrase.speechLang"
+                        name="npLangStudent"
+                        class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700">
+                        <option value="en-GB">Ingles Britanico (en-GB)</option>
+                        <option value="en-US">Ingles Americano (en-US)</option>
+                        <option value="pt-PT">Portugues Europeu (pt-PT)</option>
+                      </select>
+                    </div>
+                  } @else {
+                    <div>
+                      <label class="block text-xs font-medium text-slate-700 mb-1">Contexto situacional</label>
+                      <input
+                        type="text"
+                        [(ngModel)]="newPhrase.context"
+                        name="npCtxGlobal"
+                        placeholder="Ex: Aeroporto / Escritorio / Banco"
+                        class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700" />
+                    </div>
+                  }
+                </div>
+
+                @if (newPhrase.scope === 'STUDENT') {
+                  <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">Contexto da aula personalizada</label>
+                    <input
+                      type="text"
+                      [(ngModel)]="newPhrase.context"
+                      name="npCtxStudent"
+                      placeholder="Ex: Preparacao especifica para entrevista tecnica na proxima semana"
+                      class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700" />
+                  </div>
+                }
+
+                <div>
+                  <label class="block text-xs font-medium text-slate-700 mb-1">Frase alvo para o aluno pronunciar *</label>
+                  <textarea
+                    rows="2"
+                    [(ngModel)]="newPhrase.targetText"
+                    name="npTarget"
+                    required
+                    placeholder="Digite a frase completa em Ingles ou Portugues Europeu que o aluno devera falar..."
+                    class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700"></textarea>
+                </div>
+
+                <div class="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    (click)="showNewPhraseForm.set(false)"
+                    class="px-4 py-2 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-700 cursor-pointer">
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    [disabled]="savingPhrase()"
+                    class="px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium cursor-pointer disabled:opacity-50">
+                    {{ savingPhrase() ? 'Salvando...' : 'Publicar Frase' }}
+                  </button>
+                </div>
+              </form>
+            }
+          </div>
+        }
+
         <div class="grid lg:grid-cols-12 gap-6 items-start">
           <div class="lg:col-span-4 bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
-            <div class="p-4 bg-slate-50">
+            <div class="p-4 bg-slate-50 flex items-center justify-between">
               <span class="text-xs font-semibold uppercase tracking-wider text-slate-600">
                 Treinos de Fala ({{ speechExercises().length }})
               </span>
             </div>
             @for (ex of speechExercises(); track ex.id) {
-              <button
-                type="button"
+              <div
                 (click)="selectedSpeech.set(ex)"
                 class="w-full text-left p-4 hover:bg-slate-50 transition-colors cursor-pointer"
                 [class.bg-emerald-50]="selectedSpeech()?.id === ex.id">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-[11px] font-medium text-slate-500">{{ ex.language }}</span>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-[11px] font-medium text-slate-500">{{ ex.language }}</span>
+                    @if (ex.personalized) {
+                      <span class="px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        {{ auth.isTeacher() ? ('Aluno: ' + ex.targetStudentName) : 'Personalizado para voce' }}
+                      </span>
+                    } @else if (auth.isTeacher()) {
+                      <span class="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                        Todos os alunos
+                      </span>
+                    }
+                  </div>
                   <span
-                    class="px-2 py-0.5 rounded text-[10px] font-medium border"
+                    class="px-2 py-0.5 rounded text-[10px] font-medium border shrink-0"
                     [class.bg-emerald-50]="ex.completed"
                     [class.text-emerald-800]="ex.completed"
                     [class.border-emerald-200]="ex.completed"
@@ -120,8 +333,18 @@ interface BureaucracyConfig {
                   </span>
                 </div>
                 <p class="text-sm font-medium text-slate-900 mt-1">{{ ex.title }}</p>
-                <p class="text-xs text-slate-500 mt-0.5 truncate">{{ ex.moduleTitle }}</p>
-              </button>
+                <div class="flex items-center justify-between gap-2 mt-0.5">
+                  <p class="text-xs text-slate-500 truncate">{{ ex.moduleTitle }}</p>
+                  @if (auth.isTeacher()) {
+                    <button
+                      type="button"
+                      (click)="deleteSpeechPhrase(ex, $event)"
+                      class="text-[11px] font-medium text-slate-400 hover:text-amber-800 cursor-pointer shrink-0">
+                      Excluir
+                    </button>
+                  }
+                </div>
+              </div>
             }
           </div>
 
@@ -442,6 +665,7 @@ interface BureaucracyConfig {
 export class ExerciciosComponent implements OnInit {
   private api = inject(ApiService);
   private speechService = inject(SpeechRecognitionService);
+  auth = inject(AuthService);
 
   tabs = [
     { key: 'SPEECH' as const, label: 'Pronuncia (Dupla Camada)' },
@@ -452,6 +676,21 @@ export class ExerciciosComponent implements OnInit {
   ];
 
   activeTab = signal<'SPEECH' | 'ROLEPLAY' | 'REGIONAL' | 'DOCUMENTS' | 'SRS'>('SPEECH');
+
+  // Cadastro de frases pelo professor
+  showNewPhraseForm = signal(false);
+  savingPhrase = signal(false);
+  teacherStudents = signal<StudentSummary[]>([]);
+  teacherNotice = signal<{ type: 'ok' | 'warn'; text: string } | null>(null);
+  newPhrase = {
+    scope: 'ALL' as 'ALL' | 'STUDENT',
+    targetStudentId: '',
+    moduleId: '',
+    title: '',
+    targetText: '',
+    speechLang: 'en-GB',
+    context: '',
+  };
 
   modules = signal<CourseModule[]>([]);
   speechExercises = signal<ExerciseItem[]>([]);
@@ -487,6 +726,90 @@ export class ExerciciosComponent implements OnInit {
 
   ngOnInit(): void {
     this.reloadAll();
+    if (this.auth.isTeacher()) {
+      this.api.getTeacherStudents().subscribe({
+        next: (list) => this.teacherStudents.set(list),
+      });
+    }
+  }
+
+  toggleNewPhraseForm(): void {
+    this.teacherNotice.set(null);
+    const next = !this.showNewPhraseForm();
+    this.showNewPhraseForm.set(next);
+    if (next && !this.newPhrase.moduleId && this.modules().length > 0) {
+      this.newPhrase.moduleId = this.modules()[0].id;
+    }
+  }
+
+  saveNewSpeechPhrase(): void {
+    if (!this.newPhrase.moduleId || !this.newPhrase.title.trim() || !this.newPhrase.targetText.trim()) {
+      this.teacherNotice.set({ type: 'warn', text: 'Preencha modulo, titulo e frase alvo.' });
+      return;
+    }
+    if (this.newPhrase.scope === 'STUDENT' && !this.newPhrase.targetStudentId) {
+      this.teacherNotice.set({ type: 'warn', text: 'Selecione o aluno para a aula personalizada.' });
+      return;
+    }
+
+    this.savingPhrase.set(true);
+    this.teacherNotice.set(null);
+
+    this.api
+      .createTeacherSpeechExercise({
+        moduleId: this.newPhrase.moduleId,
+        title: this.newPhrase.title.trim(),
+        targetText: this.newPhrase.targetText.trim(),
+        speechLang: this.newPhrase.speechLang,
+        context: this.newPhrase.context.trim() || undefined,
+        targetStudentId:
+          this.newPhrase.scope === 'STUDENT' ? this.newPhrase.targetStudentId : null,
+      })
+      .subscribe({
+        next: () => {
+          this.savingPhrase.set(false);
+          const destino =
+            this.newPhrase.scope === 'STUDENT'
+              ? 'o aluno selecionado (aula personalizada)'
+              : 'todos os alunos';
+          this.teacherNotice.set({
+            type: 'ok',
+            text: `Frase publicada com sucesso para ${destino}.`,
+          });
+          this.newPhrase.title = '';
+          this.newPhrase.targetText = '';
+          this.newPhrase.context = '';
+          this.showNewPhraseForm.set(false);
+          this.reloadAll();
+        },
+        error: (err) => {
+          this.savingPhrase.set(false);
+          this.teacherNotice.set({
+            type: 'warn',
+            text: err?.error?.detail || 'Nao foi possivel publicar a frase.',
+          });
+        },
+      });
+  }
+
+  deleteSpeechPhrase(ex: ExerciseItem, event: Event): void {
+    event.stopPropagation();
+    if (!window.confirm(`Remover a frase "${ex.title}"?`)) return;
+    this.api.deleteTeacherExercise(ex.id).subscribe({
+      next: () => {
+        if (this.selectedSpeech()?.id === ex.id) {
+          this.selectedSpeech.set(null);
+        }
+        this.teacherNotice.set({ type: 'ok', text: 'Frase removida com sucesso.' });
+        this.reloadAll();
+      },
+      error: (err) => {
+        this.teacherNotice.set({
+          type: 'warn',
+          text: err?.error?.detail || 'Erro ao remover frase.',
+        });
+      },
+    });
   }
 
   reloadAll(): void {

@@ -2,15 +2,20 @@ package com.europass.service;
 
 import com.europass.dto.BookingDTOs.PostLessonTaskResponse;
 import com.europass.dto.CurriculumDTOs.*;
+import com.europass.exception.BusinessException;
 import com.europass.exception.ResourceNotFoundException;
 import com.europass.model.CourseModule;
 import com.europass.model.Exercise;
 import com.europass.model.StudentProgress;
 import com.europass.model.User;
+import com.europass.model.enums.ExerciseType;
+import com.europass.model.enums.LanguageCode;
 import com.europass.model.enums.LearningTrack;
+import com.europass.model.enums.UserRole;
 import com.europass.repository.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,43 +33,30 @@ public class CurriculumService {
     private final StudentProgressRepository progressRepository;
     private final SrsFlashcardRepository flashcardRepository;
     private final PostLessonTaskRepository postLessonTaskRepository;
+    private final UserRepository userRepository;
     private final SrsFlashcardService flashcardService;
     private final BookingService bookingService;
     private final ObjectMapper objectMapper;
 
     @Transactional(readOnly = true)
-    public List<ModuleResponse> listModulesWithProgress(User student) {
+    public List<ModuleResponse> listModulesWithProgress(User viewer) {
         List<CourseModule> modules = moduleRepository.findAllByOrderByOrderIndexAsc();
-        List<Exercise> allExercises = exerciseRepository.findAllWithModuleOrdered();
-        Map<UUID, BigDecimal> bestScores = bestScoreByExercise(student.getId());
+        boolean isTeacherOrAdmin = viewer.getRole() == UserRole.TEACHER || viewer.getRole() == UserRole.ADMIN;
 
-        Map<UUID, List<Exercise>> byModule = allExercises.stream()
+        List<Exercise> visibleExercises = isTeacherOrAdmin
+                ? exerciseRepository.findAllWithModuleOrdered()
+                : exerciseRepository.findVisibleForStudent(viewer.getId());
+
+        Map<UUID, BigDecimal> bestScores = bestScoreByExercise(viewer.getId());
+
+        Map<UUID, List<Exercise>> byModule = visibleExercises.stream()
                 .collect(Collectors.groupingBy(e -> e.getModule().getId()));
 
         List<ModuleResponse> result = new ArrayList<>();
         for (CourseModule mod : modules) {
             List<Exercise> modExercises = byModule.getOrDefault(mod.getId(), List.of());
             List<ExerciseResponse> exerciseDTOs = modExercises.stream()
-                    .map(e -> {
-                        BigDecimal best = bestScores.get(e.getId());
-                        boolean done = best != null && best.compareTo(BigDecimal.valueOf(70)) >= 0;
-                        return new ExerciseResponse(
-                                e.getId(),
-                                mod.getId(),
-                                mod.getLanguage(),
-                                mod.getTrack(),
-                                mod.getTitle(),
-                                e.getType(),
-                                e.getTitle(),
-                                e.getTargetText(),
-                                e.getAudioPromptUrl(),
-                                e.getOptionsJson(),
-                                e.getMetadataJson(),
-                                e.getOrderIndex(),
-                                best != null ? best : BigDecimal.ZERO,
-                                done
-                        );
-                    })
+                    .map(e -> toExerciseResponse(e, mod, bestScores.get(e.getId())))
                     .toList();
 
             int completed = (int) exerciseDTOs.stream().filter(ExerciseResponse::completed).count();
@@ -86,6 +78,84 @@ public class CurriculumService {
         }
 
         return result;
+    }
+
+    @Transactional(readOnly = true)
+    public List<StudentSummaryResponse> listStudentsForTeacher(User teacher) {
+        if (teacher.getRole() != UserRole.TEACHER && teacher.getRole() != UserRole.ADMIN) {
+            throw new BusinessException("Apenas professores podem listar alunos.", HttpStatus.FORBIDDEN);
+        }
+        return userRepository.findByRole(UserRole.STUDENT).stream()
+                .sorted(Comparator.comparing(User::getName, String.CASE_INSENSITIVE_ORDER))
+                .map(s -> new StudentSummaryResponse(s.getId(), s.getName(), s.getEmail(), s.getTargetCountry()))
+                .toList();
+    }
+
+    /**
+     * Permite ao professor cadastrar novas frases de pronuncia para todos os alunos (targetStudentId == null)
+     * ou de forma personalizada para um aluno especifico.
+     */
+    @Transactional
+    public ExerciseResponse createSpeechExercise(User teacher, CreateSpeechExerciseRequest req) {
+        if (teacher.getRole() != UserRole.TEACHER && teacher.getRole() != UserRole.ADMIN) {
+            throw new BusinessException("Apenas professores podem cadastrar frases de exercicios.", HttpStatus.FORBIDDEN);
+        }
+
+        CourseModule module = moduleRepository.findById(req.moduleId())
+                .orElseThrow(() -> new ResourceNotFoundException("Modulo nao encontrado."));
+
+        User targetStudent = null;
+        if (req.targetStudentId() != null) {
+            targetStudent = userRepository.findById(req.targetStudentId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Aluno especificado nao encontrado."));
+            if (targetStudent.getRole() != UserRole.STUDENT) {
+                throw new BusinessException("O destinatario da frase personalizada deve ser um aluno.", HttpStatus.BAD_REQUEST);
+            }
+        }
+
+        String speechLang = (req.speechLang() != null && !req.speechLang().isBlank())
+                ? req.speechLang().trim()
+                : (module.getLanguage() == LanguageCode.PT_PT ? "pt-PT" : "en-GB");
+
+        String context = (req.context() != null && !req.context().isBlank())
+                ? req.context().trim()
+                : (targetStudent != null ? "Aula personalizada - " + module.getTitle() : module.getTitle());
+
+        String metadataJson;
+        try {
+            metadataJson = objectMapper.writeValueAsString(Map.of(
+                    "speechLang", speechLang,
+                    "context", context,
+                    "passingScore", 80
+            ));
+        } catch (Exception ex) {
+            metadataJson = "{\"speechLang\":\"" + speechLang + "\"}";
+        }
+
+        int nextOrder = exerciseRepository.findByModuleIdOrderByOrderIndexAsc(module.getId()).size() + 1;
+
+        Exercise saved = exerciseRepository.save(Exercise.builder()
+                .module(module)
+                .type(ExerciseType.SPEECH_PRONUNCIATION)
+                .title(req.title().trim())
+                .targetText(req.targetText().trim())
+                .metadataJson(metadataJson)
+                .targetStudent(targetStudent)
+                .createdByTeacher(teacher)
+                .orderIndex(nextOrder)
+                .build());
+
+        return toExerciseResponse(saved, module, BigDecimal.ZERO);
+    }
+
+    @Transactional
+    public void deleteExercise(User teacher, UUID exerciseId) {
+        if (teacher.getRole() != UserRole.TEACHER && teacher.getRole() != UserRole.ADMIN) {
+            throw new BusinessException("Apenas professores podem remover exercicios.", HttpStatus.FORBIDDEN);
+        }
+        Exercise exercise = exerciseRepository.findById(exerciseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Exercicio nao encontrado."));
+        exerciseRepository.delete(exercise);
     }
 
     @Transactional
@@ -123,10 +193,6 @@ public class CurriculumService {
         );
     }
 
-    /**
-     * Dashboard de Prontidao Operacional ("Passport Ready") baseado em competencias
-     * praticas de sobrevivencia na Europa em vez de escalas abstratas A1/B2.
-     */
     @Transactional(readOnly = true)
     public PassportReadyDashboardResponse getPassportReadyDashboard(User student) {
         List<ModuleResponse> modules = listModulesWithProgress(student);
@@ -171,6 +237,30 @@ public class CurriculumService {
                 student.getLessonCredits() != null ? student.getLessonCredits() : 0,
                 metrics,
                 pendingTasks
+        );
+    }
+
+    private ExerciseResponse toExerciseResponse(Exercise e, CourseModule mod, BigDecimal best) {
+        boolean done = best != null && best.compareTo(BigDecimal.valueOf(70)) >= 0;
+        User target = e.getTargetStudent();
+        return new ExerciseResponse(
+                e.getId(),
+                mod.getId(),
+                mod.getLanguage(),
+                mod.getTrack(),
+                mod.getTitle(),
+                e.getType(),
+                e.getTitle(),
+                e.getTargetText(),
+                e.getAudioPromptUrl(),
+                e.getOptionsJson(),
+                e.getMetadataJson(),
+                e.getOrderIndex(),
+                best != null ? best : BigDecimal.ZERO,
+                done,
+                target != null ? target.getId() : null,
+                target != null ? target.getName() : null,
+                target != null
         );
     }
 

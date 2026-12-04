@@ -90,6 +90,16 @@ export interface ExerciseItem {
   orderIndex: number;
   bestScore: number;
   completed: boolean;
+  targetStudentId?: string | null;
+  targetStudentName?: string | null;
+  personalized?: boolean;
+}
+
+export interface StudentSummary {
+  id: string;
+  name: string;
+  email: string;
+  targetCountry: string;
 }
 
 export interface CourseModule {
